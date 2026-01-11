@@ -1,0 +1,15 @@
+{
+  "name": "news-whatsapp-scraper",
+  "version": "1.0.0",
+  "main": "scraper.js",
+  "author": "skaveesh",
+  "scripts": {
+    "start": "node scraper.js"
+  },
+  "dependencies": {
+    "dotenv": "^16.6.1",
+    "mudslide": "^0.33.0",
+    "playwright": "^1.57.0",
+    "ultimate-text-to-image": "^1.0.1"
+  }
+}
