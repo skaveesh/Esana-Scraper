@@ -11,7 +11,7 @@
 
 const fs = require('fs/promises');
 const path = require('path');
-const { chromium } = require('playwright');
+const { chromium, errors: { TimeoutError } = {} } = require('playwright');
 const { spawn } = require('child_process');
 require('dotenv').config();
 
@@ -23,6 +23,7 @@ const CONFIG = {
   lastNewsFile: process.env.LAST_NEWS_FILE,
   initRequest: process.env.INIT_REQUEST,
   timeoutMs: 45000,
+  timeoutRetries: 10,
 };
 
 function requireEnv(name) {
@@ -32,6 +33,26 @@ function requireEnv(name) {
 
 function log(msg) {
   console.log(`[${new Date().toISOString()}] ${msg}`);
+}
+
+function isTimeoutError(err) {
+  if (!err) return false;
+  if (TimeoutError && err instanceof TimeoutError) return true;
+  return typeof err.message === 'string' && err.message.toLowerCase().includes('timeout');
+}
+
+async function retryOnTimeout(action, label) {
+  const maxAttempts = (CONFIG.timeoutRetries || 0) + 1;
+  let attempt = 0;
+  while (attempt < maxAttempts) {
+    attempt += 1;
+    try {
+      return await action();
+    } catch (err) {
+      if (!isTimeoutError(err) || attempt >= maxAttempts) throw err;
+      log(`Timeout during ${label} (attempt ${attempt}/${maxAttempts}); retrying...`);
+    }
+  }
 }
 
 // Read saved last id if present; return '' otherwise
@@ -135,9 +156,12 @@ async function sendTextWithCLI(message, contextLabel = '') {
 // Get news JSON by intercepting INIT_REQUEST POST
 async function fetchNewsJSON(page) {
   log('Waiting for INIT_REQUEST response...');
-  const resp = await page.waitForResponse(
-    (r) => r.request().method() === 'POST' && r.url().includes(CONFIG.initRequest),
-    { timeout: CONFIG.timeoutMs }
+  const resp = await retryOnTimeout(
+    () => page.waitForResponse(
+      (r) => r.request().method() === 'POST' && r.url().includes(CONFIG.initRequest),
+      { timeout: CONFIG.timeoutMs }
+    ),
+    'INIT_REQUEST response'
   );
   log(`INIT_REQUEST captured: ${resp.url()}`);
   const json = await resp.json();
@@ -186,7 +210,10 @@ async function main() {
     log(`Saved last id: "${savedLastId}"`);
 
     log(`Navigating to ${CONFIG.websiteUrl}`);
-    await page.goto(CONFIG.websiteUrl, { waitUntil: 'domcontentloaded', timeout: CONFIG.timeoutMs });
+    await retryOnTimeout(
+      () => page.goto(CONFIG.websiteUrl, { waitUntil: 'domcontentloaded', timeout: CONFIG.timeoutMs }),
+      `page.goto ${CONFIG.websiteUrl}`
+    );
 
     const data = await fetchNewsJSON(page);
     const newsArr = data?.verticalNews?.NEWS || [];
